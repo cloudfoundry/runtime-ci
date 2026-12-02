@@ -1,13 +1,13 @@
 GEM
   remote: https://rubygems.org/
   specs:
-    addressable (2.9.1)
+    addressable (2.10.0)
       public_suffix (>= 2.0.2, < 8.0)
     crack (0.4.3)
       safe_yaml (~> 1.0.0)
     diff-lcs (1.6.2)
     hashdiff (0.3.8)
-    public_suffix (7.0.5)
+    public_suffix (7.1.0)
     rexml (3.4.4)
     rspec (3.8.0)
       rspec-core (~> 3.8.0)
