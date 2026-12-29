@@ -85,6 +85,14 @@ groups:
     - destroy-infrastructure-fips
     - remove-claimed-lock-fips
 
+- name: noble-rubeus-fips
+  jobs:
+    - add-claimed-lock-noble-rubeus
+    - setup-infrastructure-noble-rubeus
+    - update-infrastructure-noble-rubeus
+    - destroy-infrastructure-noble-rubeus
+    - remove-claimed-lock-noble-rubeus
+
 - name: ipv6-dobby
   jobs:
     - add-claimed-lock-ipv6
@@ -188,6 +196,32 @@ fips-bbl-up-task: &fips-bbl-up-task-config
     GIT_COMMIT_EMAIL: "app-deployments@cloudfoundry.org"
     GIT_COMMIT_USERNAME: "ARD WG Bot"
     LB_DOMAIN: cf.snape.env.wg-ard.ci.cloudfoundry.org
+    TRUSTED_CA: ((relint_ca.certificate))
+  ensure:
+    put: relint-envs
+    params:
+      repository: updated-bbl-state
+      rebase: true
+
+noble-rubeus-bbl-up-task: &noble-rubeus-bbl-up-task-config
+  file: cf-deployment-concourse-tasks/bbl-up/task.yml
+  input_mapping:
+    bbl-config: relint-envs
+    bbl-state: relint-envs
+  params:
+    BBL_AWS_ACCESS_KEY_ID: ((hermione_aws_access_key_id))
+    BBL_AWS_REGION: eu-west-1
+    BBL_AWS_SECRET_ACCESS_KEY: ((hermione_aws_secret_access_key))
+    BBL_CONFIG_DIR: environments/test/rubeus/bbl-config
+    BBL_ENV_NAME: rubeus-fips
+    BBL_IAAS: aws
+    BBL_LB_CERT: ((rubeus_lb.certificate))
+    BBL_LB_CERT_CHAIN: ((rubeus_lb.ca))
+    BBL_LB_KEY: ((rubeus_lb.private_key))
+    BBL_STATE_DIR: environments/test/rubeus/bbl-state
+    GIT_COMMIT_EMAIL: "app-deployments@cloudfoundry.org"
+    GIT_COMMIT_USERNAME: "ARD WG Bot"
+    LB_DOMAIN: cf.rubeus.env.wg-ard.ci.cloudfoundry.org
     TRUSTED_CA: ((relint_ca.certificate))
   ensure:
     put: relint-envs
@@ -454,6 +488,15 @@ resources:
     pool: cf-deployment/fips
     private_key: ((ard_wg_gitbot_ssh_key.private_key))
 
+- name: noble-rubeus-pool
+  type: pool
+  icon: pool
+  source:
+    uri: git@github.com:cloudfoundry/relint-ci-pools
+    branch: main
+    pool: cf-deployment/noble-rubeus
+    private_key: ((ard_wg_gitbot_ssh_key.private_key))
+
 - name: ipv6-pool
   type: pool
   icon: pool
@@ -654,6 +697,20 @@ jobs:
         pool-resource: fips-pool
     - put: fips-pool
       params: {add_claimed: fips-pool}
+
+- name: add-claimed-lock-noble-rubeus
+  serial: true
+  public: true
+  plan:
+    - get: runtime-ci
+    - task: prepare-to-modify-pool-resource
+      file: runtime-ci/tasks/prepare-to-modify-pool-resource/task.yml
+      params:
+        NAME: rubeus
+      output_mapping:
+        pool-resource: noble-rubeus-pool
+    - put: noble-rubeus-pool
+      params: {add_claimed: noble-rubeus-pool}
 
 - name: add-claimed-lock-ipv6
   serial: true
@@ -861,6 +918,21 @@ jobs:
       <<: *fips-bbl-up-task-config
     - put: fips-pool
       params: {release: fips-pool}
+
+- name: setup-infrastructure-noble-rubeus
+  serial_groups: [rubeus]
+  public: true
+  plan:
+    - get: noble-rubeus-pool
+      trigger: true
+      passed: [ add-claimed-lock-noble-rubeus ]
+    - in_parallel:
+        - get: cf-deployment-concourse-tasks
+        - get: relint-envs
+    - task: setup-infrastructure
+      <<: *noble-rubeus-bbl-up-task-config
+    - put: noble-rubeus-pool
+      params: {release: noble-rubeus-pool}
 
 - name: setup-infrastructure-ipv6
   serial_groups: [dobby]
@@ -1084,6 +1156,24 @@ jobs:
           <<: *fips-bbl-up-task-config
         - put: fips-pool
           params: {release: fips-pool}
+
+- name: update-infrastructure-noble-rubeus
+  serial: true
+  public: true
+  plan:
+    - timeout: 12h
+      do:
+        - in_parallel:
+            - put: noble-rubeus-pool
+              params: {acquire: true}
+            - get: relint-envs
+            - get: cf-deployment-concourse-tasks
+            - get: every-tuesday-morning
+              trigger: true
+        - task: update-infrastructure
+          <<: *noble-rubeus-bbl-up-task-config
+        - put: noble-rubeus-pool
+          params: {release: noble-rubeus-pool}
 
 - name: update-infrastructure-ipv6
   serial: true
@@ -1432,6 +1522,37 @@ jobs:
           repository: updated-bbl-state
           rebase: true
 
+- name: destroy-infrastructure-noble-rubeus
+  serial_groups: [rubeus]
+  public: true
+  plan:
+    - in_parallel:
+        - put: noble-rubeus-pool
+          params: {claim: rubeus}
+        - get: relint-envs
+        - get: cf-deployment-concourse-tasks
+    - task: guarantee-no-existing-cf-deployment
+      file: cf-deployment-concourse-tasks/bosh-delete-deployment/task.yml
+      input_mapping:
+        bbl-state: relint-envs
+      params:
+        BBL_STATE_DIR: environments/test/rubeus/bbl-state
+    - task: destroy-infrastructure
+      file: cf-deployment-concourse-tasks/bbl-destroy/task.yml
+      params:
+        BBL_STATE_DIR: environments/test/rubeus/bbl-state
+        BBL_AWS_ACCESS_KEY_ID: ((hermione_aws_access_key_id))
+        BBL_AWS_SECRET_ACCESS_KEY: ((hermione_aws_secret_access_key))
+        GIT_COMMIT_EMAIL: "app-deployments@cloudfoundry.org"
+        GIT_COMMIT_USERNAME: "ARD WG Bot"
+      input_mapping:
+        bbl-state: relint-envs
+      ensure:
+        put: relint-envs
+        params:
+          repository: updated-bbl-state
+          rebase: true
+
 - name: destroy-infrastructure-ipv6
   serial_groups: [dobby]
   public: true
@@ -1633,6 +1754,23 @@ jobs:
         pool-resource: fips-pool
     - put: fips-pool
       params: {remove: fips-pool}
+
+- name: remove-claimed-lock-noble-rubeus
+  serial: true
+  public: true
+  plan:
+    - get: runtime-ci
+    - get: noble-rubeus-pool
+      passed: [ destroy-infrastructure-noble-rubeus ]
+      trigger: true
+    - task: prepare-to-modify-pool-resource
+      file: runtime-ci/tasks/prepare-to-modify-pool-resource/task.yml
+      params:
+        NAME: rubeus
+      output_mapping:
+        pool-resource: noble-rubeus-pool
+    - put: noble-rubeus-pool
+      params: {remove: noble-rubeus-pool}
 
 - name: remove-claimed-lock-ipv6
   serial: true
